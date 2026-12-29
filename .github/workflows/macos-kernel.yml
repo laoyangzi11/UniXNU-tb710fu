@@ -23,7 +23,7 @@ defaults:
 jobs:
   kernel:
     runs-on: macos-26
-    timeout-minutes: 90
+    timeout-minutes: 345
     steps:
       - name: Check out the private device project
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -188,7 +188,7 @@ jobs:
       # patched sources are exported here for authoring the next patch against
       # the state the compiler actually saw.
       - name: Export the patched sources for patch authoring
-        if: always()
+        if: success()
         run: |
           set -euo pipefail
           work=$(cat .work/resolved-work.txt)
@@ -281,12 +281,112 @@ jobs:
       - name: Collect the selected logs and artifacts
         if: always()
         run: python3 tools/ci_kernel.py collect
-      - name: Upload private build artifacts
-        if: always()
+      - name: Upload private build artifacts (prelink)
+        if: success()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: tb710fu-${{ inputs.stage }}-${{ github.run_id }}
           path: .work/artifacts/
-          if-no-files-found: warn
+          if-no-files-found: error
           include-hidden-files: false
           retention-days: 3
+
+      # ---- Unified TB710FU all-in-one tail: reuse the SAME macOS runner for seed + root ----
+      - name: Stash prelink artifacts before userdata steps
+        if: success()
+        run: |
+          set -euo pipefail
+          rm -rf .work/artifacts-prelink-stash
+          mv .work/artifacts .work/artifacts-prelink-stash
+          mkdir -p .work/artifacts
+
+      - name: Unified - prepare DarwinBoot and seed-data-grow fix
+        if: success()
+        run: |
+          set -euo pipefail
+          git -C .work/UniXNU submodule update --init --depth 1 -- drivers/DarwinBoot
+          test -f .work/UniXNU/drivers/DarwinBoot/Test/packed_ramdisk.py
+          git -C .work/UniXNU fetch --depth 1 origin ce025d6bc87e550590aa1e972191d98a67fa17c5
+          git -C .work/UniXNU checkout ce025d6bc87e550590aa1e972191d98a67fa17c5 -- scripts/seed-data-grow.py
+          test "$(git -C .work/UniXNU rev-parse HEAD)" = "0c1bac3d51a3009dca1708b15a5198f4b43d057a"
+
+      - name: Unified - install ipsw tool
+        if: success()
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          brew install blacktop/tap/ipsw
+          test -x /usr/bin/aea
+          test -x /usr/bin/hdiutil
+          test -x "$(command -v ipsw)"
+
+      - name: Unified - build writable Data seed (data.dbr)
+        if: success()
+        continue-on-error: true
+        env:
+          UNIXNU_UNIQUE_CHIP_ID: "0xcb0de6ad"
+          DATA_GIB: "120"
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 tools/ci_userdata.py seed \
+            --data-gib "${DATA_GIB:-120}" \
+            --data-user "ycs:1234" \
+            --auto-login \
+            --volume-uuid "A7B710F0-8650-4D27-9A01-26C5035F0001" \
+            --data-seed-max-bytes 0
+
+      - name: Unified - upload Data seed artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: tb710fu-data-seed-${{ github.run_id }}
+          path: .work/artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Unified - reset artifacts dir for root build
+        if: always()
+        run: |
+          rm -rf .work/artifacts
+          mkdir -p .work/artifacts
+
+      - name: Unified - build userdata root image
+        if: success()
+        continue-on-error: true
+        env:
+          UNIXNU_UNIQUE_CHIP_ID: "0xcb0de6ad"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 tools/ci_userdata.py build
+
+      - name: Unified - stage root image into artifacts
+        if: always()
+        run: |
+          set -euo pipefail
+          python3 tools/ci_userdata.py collect || true
+          WORK=$(cat .work/resolved-work.txt 2>/dev/null || true)
+          if [ -n "$WORK" ] && [ -f "$WORK/userdata/userdata-root.img" ] && [ -f "$WORK/userdata/userdata-root.json" ]; then
+            cp "$WORK/userdata/userdata-root.img" .work/artifacts/userdata-root.img
+            cp "$WORK/userdata/userdata-root.json" .work/artifacts/userdata-root.json
+          fi
+
+      - name: Unified - upload userdata root image artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: tb710fu-root-image-${{ github.run_id }}
+          path: |
+            .work/artifacts/userdata-root.img
+            .work/artifacts/userdata-root.json
+          if-no-files-found: warn
+          retention-days: 3
+
+      - name: Unified - final step summary
+        if: always()
+        run: |
+          echo "=== prelink artifacts ===" || true
+          ls -la .work/artifacts-prelink-stash 2>/dev/null || true
+          echo "=== current artifacts ===" || true
+          ls -la .work/artifacts 2>/dev/null || true
