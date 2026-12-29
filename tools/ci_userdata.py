@@ -33,8 +33,8 @@ PROFILE = "macos-27.3-26C5035r"
 #   sheng-log-reserve default 1024 MiB, plus the driver's 4 MiB image guard
 # The seed's logical size is what matters here: the packed seed is only its
 # metadata, so a 127 GiB volume still packs into a few MiB.
-PARTITION_FIRST_LBA = 23455144
-PARTITION_LAST_LBA = 61390842
+PARTITION_FIRST_LBA = 23641856
+PARTITION_LAST_LBA = 61390591
 PARTITION_SECTOR = 4096
 ROOT_IMAGE_BYTES = 17603493888
 LOG_RESERVE_MIB = 1024
