@@ -61,8 +61,8 @@ tool = "scripts/prelink-tb710fu-kernel.py"
 # ceiling userdata.build checks, not the size of the produced image.
 #   start 5105064, end 61390842 -> 56285779 sectors * 4096 = 214.71 GiB
 [userdata]
-first_lba = 5105064
-last_lba = 61390842
+first_lba = 23641856
+last_lba = 61390591
 lba_bytes = 4096
 
 # The macOS 27 profile already provides [userdata] windows (OS, SystemOS, App)
